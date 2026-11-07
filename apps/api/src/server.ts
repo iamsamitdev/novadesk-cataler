@@ -1,11 +1,8 @@
-import express from 'express'
+import { createApp } from './app.js'
+import { checkDb } from './db.js'
 
-const app = express()
+const app = createApp({ checkDb })
 const port = Number(process.env.API_PORT ?? 4000)
-
-app.get('/health', (_req, res) => {
-  res.json({ status: 'ok' })
-})
 
 app.listen(port, () => {
   console.log(`NovaDesk API listening on http://localhost:${port}`)
