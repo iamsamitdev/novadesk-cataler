@@ -1,0 +1,645 @@
+openapi: 3.1.0
+info:
+  title: NovaDesk API
+  version: 0.1.0
+  summary: API ระบบแจ้งและติดตามคำขอบริการภายในองค์กร
+  description: |
+    สัญญา API ของ NovaDesk (Source of Truth) อ้างอิง
+    `docs/requirements/service-request.md` และ `docs/decisions/ADR-0001-status-history.md`
+
+    ## Mock Auth
+    ระยะแรกยืนยันตัวตนผ่าน Header 2 ตัว ต้องส่งทั้งคู่ทุก Endpoint
+    - `x-user-email` อีเมลของผู้ใช้
+    - `x-user-role` บทบาท `requester` หรือ `agent`
+
+    ไม่มี Header, ค่าว่าง, อีเมลผิดรูปแบบ หรือ role ไม่รู้จัก → `401`
+    role ถูกต้องแต่ไม่มีสิทธิ์ทำ operation นั้น → `403`
+
+    ## State Machine
+    | From | To | Endpoint |
+    |---|---|---|
+    | (สร้าง) | `new` | `POST /requests` |
+    | `new` | `assigned` | `PATCH /requests/{id}/assign` |
+    | `assigned` | `assigned` | `PATCH /requests/{id}/assign` (มอบหมายซ้ำ) |
+    | `assigned` | `in_progress` | `PATCH /requests/{id}/status` |
+    | `in_progress` | `resolved` | `PATCH /requests/{id}/status` |
+    | `resolved` | `closed` | `PATCH /requests/{id}/status` |
+    | `resolved` | `in_progress` | `PATCH /requests/{id}/status` (เปิดใหม่) |
+    | `new` | `closed` | `PATCH /requests/{id}/status` (แจ้งซ้ำ) |
+
+    การเปลี่ยนแบบอื่นทั้งหมดตอบ `409` และข้อมูลไม่เปลี่ยน
+    ถ้ามีผู้อื่นเปลี่ยนสถานะไปก่อนระหว่างดำเนินการ (conditional update ได้ 0 แถวตาม ADR-0001) ก็ตอบ `409` เช่นกัน
+    ทุกการเปลี่ยนที่สำเร็จบันทึก event ลง Timeline ในธุรกรรมเดียวกัน
+
+    ## ค่าตั้งต้นระยะแรก (รอยืนยัน Open Questions)
+    - ข้อ 1: requester เห็นเฉพาะคำขอของตนเอง คำขอของผู้อื่นตอบ `404` (ไม่เปิดเผยว่ามีอยู่) agent เห็นทุกคำขอ
+    - ข้อ 2: ทั้ง requester และ agent สร้างคำขอได้
+    - ข้อ 3: `requesterName` ให้กรอกเอง 1–100 ตัวอักษร
+    - ข้อ 5: มอบหมายได้เฉพาะผู้ใช้ role `agent` (รวมตนเอง) ผู้รับงานไม่มีอยู่หรือไม่ใช่ agent → `400`
+    - ข้อ 6: agent ทุกคนเปลี่ยนสถานะได้
+    - ข้อ 7: บังคับ `note` เมื่อ `new → closed` และ `resolved → in_progress` ยาวไม่เกิน 1000 ตัวอักษร
+    - ข้อ 11: การมอบหมายบันทึกเป็น event `assigned` พร้อมผู้รับงาน
+    - ข้อ 13: กรองตาม status/category/priority เรียงตาม `createdAt` ใหม่สุดก่อน
+    - ข้อ 14: ใช้ id ตัวเลขของระบบ
+  license:
+    name: Proprietary
+    identifier: LicenseRef-Proprietary
+servers:
+  - url: /
+    description: Origin เดียวกับ API (เครื่องนักพัฒนาคือ http://localhost:4000 จาก `npm run dev:api`)
+security:
+  - userEmail: []
+    userRole: []
+tags:
+  - name: requests
+    description: คำขอบริการ
+  - name: staff
+    description: เจ้าหน้าที่ผู้รับงาน
+
+paths:
+  /api/v1/requests:
+    get:
+      tags: [requests]
+      operationId: listRequests
+      summary: ดูรายการคำขอ
+      description: requester เห็นเฉพาะคำขอของตนเอง agent เห็นทุกคำขอ เรียงตาม `createdAt` ใหม่สุดก่อน
+      parameters:
+        - $ref: '#/components/parameters/Page'
+        - $ref: '#/components/parameters/PageSize'
+        - name: status
+          in: query
+          description: กรองตามสถานะ
+          schema:
+            $ref: '#/components/schemas/RequestStatus'
+        - name: category
+          in: query
+          description: กรองตามหมวดหมู่
+          schema:
+            $ref: '#/components/schemas/Category'
+        - name: priority
+          in: query
+          description: กรองตามความสำคัญ
+          schema:
+            $ref: '#/components/schemas/Priority'
+      responses:
+        '200':
+          description: รายการคำขอ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequestList'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    post:
+      tags: [requests]
+      operationId: createRequest
+      summary: สร้างคำขอใหม่
+      description: สร้างคำขอสถานะ `new` (priority ค่าเริ่มต้น `medium`) และบันทึก event `created`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateServiceRequestInput'
+            example:
+              title: เครื่องพิมพ์ชั้น 3 ใช้งานไม่ได้
+              description: เครื่องพิมพ์ขึ้นไฟสีแดงและไม่พิมพ์งานตั้งแต่เช้า
+              category: it
+              requesterName: สมชาย ใจดี
+      responses:
+        '201':
+          description: สร้างคำขอสำเร็จ
+          headers:
+            Location:
+              description: URL ของคำขอที่สร้าง
+              schema:
+                type: string
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequest'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /api/v1/requests/{id}:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [requests]
+      operationId: getRequest
+      summary: ดูรายละเอียดคำขอ
+      responses:
+        '200':
+          description: รายละเอียดคำขอ
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequest'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/requests/{id}/events:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    get:
+      tags: [requests]
+      operationId: listRequestEvents
+      summary: ดู Timeline ของคำขอ
+      description: คืน event ทั้งหมดของคำขอ เรียงตาม `createdAt` เก่าสุดก่อน
+      responses:
+        '200':
+          description: รายการ event
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/RequestEventList'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+
+  /api/v1/requests/{id}/assign:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    patch:
+      tags: [requests]
+      operationId: assignRequest
+      summary: มอบหมายคำขอให้เจ้าหน้าที่
+      description: |
+        เฉพาะ agent ทำได้เมื่อคำขอสถานะ `new` (เปลี่ยนเป็น `assigned`) หรือ `assigned` (เปลี่ยนผู้รับงาน)
+        สถานะอื่นตอบ `409` และบันทึก event `assigned` เมื่อสำเร็จ
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/AssignInput'
+      responses:
+        '200':
+          description: มอบหมายสำเร็จ คืนคำขอหลังอัปเดต
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequest'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/requests/{id}/status:
+    parameters:
+      - $ref: '#/components/parameters/RequestId'
+    patch:
+      tags: [requests]
+      operationId: changeRequestStatus
+      summary: เปลี่ยนสถานะคำขอ
+      description: |
+        เฉพาะ agent ทำได้ ต้องเป็นการเปลี่ยนที่อยู่ใน State Machine (ไม่รวม `assigned` ซึ่งใช้ Endpoint มอบหมาย)
+        ห้ามข้ามขั้น และคำขอ `closed` เปลี่ยนต่อไม่ได้ ทั้งสองกรณีตอบ `409`
+        บังคับ `note` เมื่อ `new → closed` และ `resolved → in_progress` ถ้าไม่ส่งตอบ `400`
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/ChangeStatusInput'
+            example:
+              status: closed
+              note: แจ้งซ้ำกับคำขอเลขที่ 12
+      responses:
+        '200':
+          description: เปลี่ยนสถานะสำเร็จ คืนคำขอหลังอัปเดต
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ServiceRequest'
+        '400':
+          $ref: '#/components/responses/ValidationError'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          $ref: '#/components/responses/Conflict'
+
+  /api/v1/staff:
+    get:
+      tags: [staff]
+      operationId: listStaff
+      summary: ดูรายชื่อเจ้าหน้าที่ที่มอบหมายงานได้
+      description: เฉพาะ agent เรียกได้ คืนผู้ใช้ role `agent` ทั้งหมด เรียงตามชื่อ
+      responses:
+        '200':
+          description: รายชื่อเจ้าหน้าที่
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/StaffList'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '403':
+          $ref: '#/components/responses/Forbidden'
+
+components:
+  securitySchemes:
+    userEmail:
+      type: apiKey
+      in: header
+      name: x-user-email
+      description: อีเมลของผู้ใช้ (Mock Auth ระยะแรก)
+    userRole:
+      type: apiKey
+      in: header
+      name: x-user-role
+      description: บทบาทของผู้ใช้ `requester` หรือ `agent` (Mock Auth ระยะแรก)
+
+  parameters:
+    RequestId:
+      name: id
+      in: path
+      required: true
+      description: id ของคำขอ
+      schema:
+        type: integer
+        format: int64
+        minimum: 1
+    Page:
+      name: page
+      in: query
+      description: หน้าที่ต้องการ เริ่มที่ 1
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    PageSize:
+      name: pageSize
+      in: query
+      description: จำนวนรายการต่อหน้า
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 20
+
+  schemas:
+    RequestStatus:
+      type: string
+      enum: [new, assigned, in_progress, resolved, closed]
+    Category:
+      type: string
+      enum: [it, facility, hr, other]
+    Priority:
+      type: string
+      enum: [low, medium, high, urgent]
+    Role:
+      type: string
+      enum: [requester, agent]
+    EventType:
+      type: string
+      enum: [created, status_changed, assigned]
+
+    UserSummary:
+      type: object
+      required: [id, name, email]
+      properties:
+        id:
+          type: integer
+          format: int64
+        name:
+          type: string
+        email:
+          type: string
+          format: email
+
+    Staff:
+      allOf:
+        - $ref: '#/components/schemas/UserSummary'
+        - type: object
+          required: [role]
+          properties:
+            role:
+              $ref: '#/components/schemas/Role'
+
+    ServiceRequest:
+      type: object
+      required:
+        - id
+        - title
+        - description
+        - category
+        - priority
+        - status
+        - requesterName
+        - requester
+        - assignee
+        - createdAt
+        - updatedAt
+      properties:
+        id:
+          type: integer
+          format: int64
+        title:
+          type: string
+          minLength: 5
+          maxLength: 150
+        description:
+          type: string
+          minLength: 10
+          maxLength: 5000
+        category:
+          $ref: '#/components/schemas/Category'
+        priority:
+          $ref: '#/components/schemas/Priority'
+        status:
+          $ref: '#/components/schemas/RequestStatus'
+        requesterName:
+          type: string
+          description: ชื่อผู้แจ้งที่กรอกตอนสร้าง
+        requester:
+          description: ผู้ใช้ที่สร้างคำขอ (จาก Mock Auth)
+          $ref: '#/components/schemas/UserSummary'
+        assignee:
+          description: ผู้รับงานปัจจุบัน `null` เมื่อยังไม่มอบหมาย
+          oneOf:
+            - $ref: '#/components/schemas/UserSummary'
+            - type: 'null'
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateServiceRequestInput:
+      type: object
+      additionalProperties: false
+      required: [title, description, category, requesterName]
+      properties:
+        title:
+          type: string
+          minLength: 5
+          maxLength: 150
+        description:
+          type: string
+          minLength: 10
+          maxLength: 5000
+        category:
+          $ref: '#/components/schemas/Category'
+        priority:
+          allOf:
+            - $ref: '#/components/schemas/Priority'
+          default: medium
+        requesterName:
+          type: string
+          minLength: 1
+          maxLength: 100
+
+    AssignInput:
+      type: object
+      additionalProperties: false
+      required: [assigneeId]
+      properties:
+        assigneeId:
+          type: integer
+          format: int64
+          minimum: 1
+          description: id ของผู้ใช้ role `agent` (ดูจาก `GET /api/v1/staff`)
+        note:
+          $ref: '#/components/schemas/Note'
+
+    ChangeStatusInput:
+      type: object
+      additionalProperties: false
+      required: [status]
+      properties:
+        status:
+          type: string
+          description: สถานะปลายทาง
+          enum: [in_progress, resolved, closed]
+        note:
+          $ref: '#/components/schemas/Note'
+
+    Note:
+      type: string
+      minLength: 1
+      maxLength: 1000
+      description: หมายเหตุที่แสดงใน Timeline
+
+    RequestEvent:
+      type: object
+      required: [id, requestId, type, fromStatus, toStatus, note, actor, assignee, createdAt]
+      properties:
+        id:
+          type: integer
+          format: int64
+        requestId:
+          type: integer
+          format: int64
+        type:
+          $ref: '#/components/schemas/EventType'
+        fromStatus:
+          description: สถานะเดิม `null` สำหรับ event `created`
+          oneOf:
+            - $ref: '#/components/schemas/RequestStatus'
+            - type: 'null'
+        toStatus:
+          $ref: '#/components/schemas/RequestStatus'
+        note:
+          oneOf:
+            - type: string
+            - type: 'null'
+        actor:
+          description: ผู้ดำเนินการ
+          $ref: '#/components/schemas/UserSummary'
+        assignee:
+          description: ผู้รับงานใหม่ มีค่าเฉพาะ event `assigned`
+          oneOf:
+            - $ref: '#/components/schemas/UserSummary'
+            - type: 'null'
+        createdAt:
+          type: string
+          format: date-time
+
+    PageMeta:
+      type: object
+      required: [page, pageSize, total]
+      properties:
+        page:
+          type: integer
+          minimum: 1
+        pageSize:
+          type: integer
+          minimum: 1
+        total:
+          type: integer
+          minimum: 0
+
+    CountMeta:
+      type: object
+      required: [total]
+      properties:
+        total:
+          type: integer
+          minimum: 0
+
+    ServiceRequestList:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/ServiceRequest'
+        meta:
+          $ref: '#/components/schemas/PageMeta'
+
+    RequestEventList:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/RequestEvent'
+        meta:
+          $ref: '#/components/schemas/CountMeta'
+
+    StaffList:
+      type: object
+      required: [data, meta]
+      properties:
+        data:
+          type: array
+          items:
+            $ref: '#/components/schemas/Staff'
+        meta:
+          $ref: '#/components/schemas/CountMeta'
+
+    ProblemDetails:
+      type: object
+      description: RFC 9457 Problem Details
+      required: [type, title, status]
+      properties:
+        type:
+          type: string
+          format: uri-reference
+          description: URI ระบุชนิดของปัญหา
+        title:
+          type: string
+          description: สรุปปัญหาสั้น ๆ (ภาษาไทย)
+        status:
+          type: integer
+          minimum: 400
+          maximum: 599
+        detail:
+          type: string
+          description: รายละเอียดของปัญหาครั้งนี้ (ภาษาไทย)
+        instance:
+          type: string
+          format: uri-reference
+
+    ValidationProblem:
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetails'
+        - type: object
+          required: [errors]
+          properties:
+            errors:
+              type: array
+              items:
+                $ref: '#/components/schemas/FieldError'
+
+    FieldError:
+      type: object
+      required: [field, message]
+      properties:
+        field:
+          type: string
+          description: ชื่อฟิลด์หรือ path ที่ผิด เช่น `title`, `query.pageSize`
+        message:
+          type: string
+          description: ข้อความภาษาไทย
+
+    ConflictProblem:
+      allOf:
+        - $ref: '#/components/schemas/ProblemDetails'
+        - type: object
+          required: [currentStatus]
+          properties:
+            currentStatus:
+              $ref: '#/components/schemas/RequestStatus'
+
+  responses:
+    ValidationError:
+      description: ข้อมูลไม่ถูกต้อง (Zod validation หรือขาด `note` ที่บังคับ หรือผู้รับงานไม่ใช่ agent)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ValidationProblem'
+          example:
+            type: /problems/validation-error
+            title: ข้อมูลไม่ถูกต้อง
+            status: 400
+            errors:
+              - field: title
+                message: หัวข้อต้องยาว 5–150 ตัวอักษร
+    Unauthorized:
+      description: ยังไม่ได้ยืนยันตัวตน (ไม่มีหรือรูปแบบ Header Mock Auth ไม่ถูกต้อง)
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: /problems/unauthorized
+            title: ยังไม่ได้ยืนยันตัวตน
+            status: 401
+    Forbidden:
+      description: บทบาทนี้ไม่มีสิทธิ์ทำรายการ
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: /problems/forbidden
+            title: ไม่มีสิทธิ์ทำรายการนี้
+            status: 403
+    NotFound:
+      description: ไม่พบคำขอ หรือคำขอไม่ใช่ของ requester ผู้เรียก
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ProblemDetails'
+          example:
+            type: /problems/not-found
+            title: ไม่พบคำขอ
+            status: 404
+    Conflict:
+      description: การเปลี่ยนไม่อยู่ใน State Machine จากสถานะปัจจุบัน หรือมีผู้อื่นเปลี่ยนสถานะไปก่อน
+      content:
+        application/problem+json:
+          schema:
+            $ref: '#/components/schemas/ConflictProblem'
+          example:
+            type: /problems/invalid-transition
+            title: เปลี่ยนสถานะไม่ได้
+            status: 409
+            detail: ไม่สามารถเปลี่ยนจาก "ใหม่" เป็น "แก้ไขแล้ว" ได้
+            currentStatus: new
