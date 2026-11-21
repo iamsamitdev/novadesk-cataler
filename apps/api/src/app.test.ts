@@ -11,6 +11,42 @@ describe('GET /health', () => {
   })
 })
 
+describe('GET /api/v1/staff', () => {
+  it('returns 200 with the 3 mock staff members', async () => {
+    const app = createApp({ checkDb: async () => true })
+    const res = await request(app).get('/api/v1/staff')
+    expect(res.status).toBe(200)
+    expect(res.headers['content-type']).toMatch(/application\/json/)
+    expect(res.body.data).toHaveLength(3)
+  })
+
+  it('returns staff with id, name, email and role', async () => {
+    const app = createApp({ checkDb: async () => true })
+    const res = await request(app).get('/api/v1/staff')
+    for (const member of res.body.data) {
+      expect(member).toEqual({
+        id: expect.any(String),
+        name: expect.any(String),
+        email: expect.stringContaining('@'),
+        role: 'agent',
+      })
+    }
+    const ids = res.body.data.map((m: { id: string }) => m.id)
+    expect(new Set(ids).size).toBe(3)
+  })
+
+  it('does not depend on the database', async () => {
+    const app = createApp({
+      checkDb: async () => {
+        throw new Error('db down')
+      },
+    })
+    const res = await request(app).get('/api/v1/staff')
+    expect(res.status).toBe(200)
+    expect(res.body.data).toHaveLength(3)
+  })
+})
+
 describe('GET /health/db', () => {
   it('returns 200 when the database is reachable', async () => {
     const app = createApp({ checkDb: async () => true })

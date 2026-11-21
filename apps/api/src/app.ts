@@ -1,4 +1,5 @@
 import express from 'express'
+import { staff } from './staff.js'
 
 export interface AppDeps {
   checkDb: () => Promise<boolean>
@@ -23,6 +24,10 @@ export function createApp({ checkDb }: AppDeps) {
     } else {
       res.status(503).json({ status: 'error', db: 'down' })
     }
+  })
+
+  app.get('/api/v1/staff', (_req, res) => {
+    res.json({ data: staff })
   })
 
   return app
