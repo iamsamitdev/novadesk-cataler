@@ -95,7 +95,8 @@ async function RequestList({ searchParams }: { searchParams: SearchParams }) {
                   <div className="min-w-0">
                     <p className="truncate text-base font-medium text-slate-900">{request.title}</p>
                     <p className="mt-0.5 text-sm text-slate-600">
-                      <span className="font-mono">#{request.id}</span> · ความสำคัญ: {priorityLabels[request.priority]}
+                      <span className="font-mono">#{request.id.slice(0, 8)}</span> · ความสำคัญ:{' '}
+                      {priorityLabels[request.priority]}
                     </p>
                   </div>
                   <StatusBadge status={request.status} />

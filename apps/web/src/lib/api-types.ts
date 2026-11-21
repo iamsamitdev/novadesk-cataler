@@ -155,8 +155,8 @@ export interface components {
     /** @enum {string} */
     EventType: 'created' | 'status_changed' | 'assigned'
     UserSummary: {
-      /** Format: int64 */
-      id: number
+      /** Format: uuid */
+      id: string
       name: string
       /** Format: email */
       email: string
@@ -165,8 +165,8 @@ export interface components {
       role: components['schemas']['Role']
     }
     ServiceRequest: {
-      /** Format: int64 */
-      id: number
+      /** Format: uuid */
+      id: string
       title: string
       description: string
       category: components['schemas']['Category']
@@ -193,10 +193,10 @@ export interface components {
     }
     AssignInput: {
       /**
-       * Format: int64
+       * Format: uuid
        * @description id ของผู้ใช้ role `agent` (ดูจาก `GET /api/v1/staff`)
        */
-      assigneeId: number
+      assigneeId: string
       note?: components['schemas']['Note']
     }
     ChangeStatusInput: {
@@ -210,10 +210,10 @@ export interface components {
     /** @description หมายเหตุที่แสดงใน Timeline */
     Note: string
     RequestEvent: {
-      /** Format: int64 */
-      id: number
-      /** Format: int64 */
-      requestId: number
+      /** Format: uuid */
+      id: string
+      /** Format: uuid */
+      requestId: string
       type: components['schemas']['EventType']
       /** @description สถานะเดิม `null` สำหรับ event `created` */
       fromStatus: components['schemas']['RequestStatus'] | null
@@ -366,7 +366,7 @@ export interface components {
   }
   parameters: {
     /** @description id ของคำขอ */
-    RequestId: number
+    RequestId: string
     /** @description หน้าที่ต้องการ เริ่มที่ 1 */
     Page: number
     /** @description จำนวนรายการต่อหน้า */
@@ -546,7 +546,7 @@ export interface operations {
         /**
          * @example {
          *       "status": "closed",
-         *       "note": "แจ้งซ้ำกับคำขอเลขที่ 12"
+         *       "note": "แจ้งซ้ำกับคำขอ"
          *     }
          */
         'application/json': components['schemas']['ChangeStatusInput']

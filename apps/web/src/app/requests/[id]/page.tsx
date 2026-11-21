@@ -9,7 +9,7 @@ type RequestEvent = components['schemas']['RequestEvent']
 
 // Cache Components ต้องมีอย่างน้อยหนึ่ง param ตอน build คำขอที่ไม่อยู่ในรายการจะ render ตอนเรียกและได้ notFound()
 export function generateStaticParams() {
-  return mockRequests.map((request) => ({ id: String(request.id) }))
+  return mockRequests.map((request) => ({ id: request.id }))
 }
 
 // แสดงเวลาตามเขตเวลาไทยเสมอ เพื่อให้ server และ client ได้ผลเหมือนกัน
@@ -32,7 +32,7 @@ function describeEvent(event: RequestEvent): string {
 
 export default async function RequestDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params
-  const request = mockRequests.find((item) => String(item.id) === id)
+  const request = mockRequests.find((item) => item.id === id)
   if (!request) notFound()
 
   const events = mockEvents
@@ -51,7 +51,7 @@ export default async function RequestDetailPage({ params }: { params: Promise<{ 
           <StatusBadge status={request.status} />
         </div>
         <p className="mt-2 text-sm text-slate-600">
-          <span className="font-mono">#{request.id}</span> · {categoryLabels[request.category]} · ความสำคัญ:{' '}
+          <span className="font-mono">#{request.id.slice(0, 8)}</span> · {categoryLabels[request.category]} · ความสำคัญ:{' '}
           {priorityLabels[request.priority]} · ผู้แจ้ง: {request.requesterName}
         </p>
         {request.assignee ? <p className="mt-1 text-sm text-slate-600">ผู้รับงาน: {request.assignee.name}</p> : null}
