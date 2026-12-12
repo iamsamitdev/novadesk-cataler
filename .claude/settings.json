@@ -20,12 +20,7 @@
       "Bash(rm -rf *)",
       "Bash(git push --force *)"
     ],
-    "ask": [
-      "Bash(git commit *)",
-      "Bash(git push *)",
-      "Bash(npm install *)",
-      "Bash(podman compose down *)"
-    ],
+    "ask": ["Bash(git commit *)", "Bash(git push *)", "Bash(npm install *)", "Bash(podman compose down *)"],
     "defaultMode": "default"
   },
   "hooks": {
@@ -36,9 +31,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/protect-files.mjs"
-            ]
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/protect-files.mjs"]
           }
         ]
       }
@@ -50,9 +43,7 @@
           {
             "type": "command",
             "command": "node",
-            "args": [
-              "${CLAUDE_PROJECT_DIR}/.claude/hooks/typecheck-on-edit.mjs"
-            ],
+            "args": ["${CLAUDE_PROJECT_DIR}/.claude/hooks/typecheck-on-edit.mjs"],
             "timeout": 120
           }
         ]
