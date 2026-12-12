@@ -14,7 +14,7 @@ import {
   type Staff,
 } from '../db/schema.js'
 import { requiresNote } from '../domain/note-policy.js'
-import { canAssign, canTransition } from '../domain/status.js'
+import { canAssign, canTransition, STATUSES } from '../domain/status.js'
 import { getUser, requireRole, resolveActor } from '../http/auth.js'
 import { conflict, notFound, parse, validationError } from '../http/problem.js'
 
@@ -220,6 +220,20 @@ export function requestsRouter(db: Executor) {
       .status(201)
       .location(`/api/v1/requests/${created.id}`)
       .json(toRequestDto(created, new Map([[actor.id, actor]])))
+  })
+
+  // Path ตายตัวต้องประกาศก่อน /requests/:id
+  router.get('/requests/summary', async (req, res) => {
+    const actor = await resolveActor(db, getUser(req))
+    const rows = await db
+      .select({ status: serviceRequests.status, total: count() })
+      .from(serviceRequests)
+      .where(visibleTo(actor))
+      .groupBy(serviceRequests.status)
+
+    const data = Object.fromEntries(STATUSES.map((status) => [status, 0]))
+    for (const row of rows) data[row.status] = Number(row.total)
+    res.json({ data })
   })
 
   router.get('/requests/:id', async (req, res) => {
