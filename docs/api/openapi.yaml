@@ -124,7 +124,7 @@ paths:
           $ref: '#/components/responses/ValidationError'
         '401':
           $ref: '#/components/responses/Unauthorized'
-  
+
   /api/v1/requests/summary:
     get:
       tags: [requests]

@@ -7,7 +7,8 @@ try {
 }
 
 // ใช้ฐานข้อมูลแยกสำหรับทดสอบเสมอ: ชื่อฐานข้อมูลเดิมต่อท้ายด้วย _test
-const testDatabaseUrl = process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL?.replace(/\/([^/?]+)(\?.*)?$/, '/$1_test$2')
+const testDatabaseUrl =
+  process.env.TEST_DATABASE_URL ?? process.env.DATABASE_URL?.replace(/\/([^/?]+)(\?.*)?$/, '/$1_test$2')
 if (!testDatabaseUrl?.includes('_test')) {
   throw new Error('ต้องกำหนด TEST_DATABASE_URL ที่ชี้ไปยังฐานข้อมูลชื่อลงท้าย _test')
 }
