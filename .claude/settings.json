@@ -11,12 +11,6 @@
       "Bash(git log *)",
       "Bash(podman ps *)"
     ],
-    "ask": [
-      "Bash(git commit *)",
-      "Bash(git push *)",
-      "Bash(npm install *)",
-      "Bash(podman compose down *)"
-    ],
     "deny": [
       "Read(./.env)",
       "Read(./.env.local)",
@@ -26,6 +20,46 @@
       "Bash(rm -rf *)",
       "Bash(git push --force *)"
     ],
+    "ask": [
+      "Bash(git commit *)",
+      "Bash(git push *)",
+      "Bash(npm install *)",
+      "Bash(podman compose down *)"
+    ],
     "defaultMode": "default"
+  },
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/protect-files.mjs"
+            ]
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node",
+            "args": [
+              "${CLAUDE_PROJECT_DIR}/.claude/hooks/typecheck-on-edit.mjs"
+            ],
+            "timeout": 120
+          }
+        ]
+      }
+    ]
+  },
+  "enabledPlugins": {
+    "novadesk-team@novadesk-marketplace": true
   }
 }
