@@ -45,6 +45,9 @@ jobs:
         run: npm run build -w @novadesk/api && npm run build -w @novadesk/web
 
   e2e:
+    # ปิดไว้ชั่วคราว: ยังไม่มี Playwright config และ test (npx playwright test ตอบ "No tests found")
+    # เปิดใหม่ด้วยการลบบรรทัด if: false เมื่อเพิ่ม @playwright/test, playwright.config.ts และ test แล้ว
+    if: false
     needs: quality-gate
     runs-on: ubuntu-latest
     timeout-minutes: 20
