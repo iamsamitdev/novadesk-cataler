@@ -2,8 +2,11 @@ import Link from 'next/link'
 import { Suspense } from 'react'
 import { EmptyState } from '@/components/empty-state'
 import { StatusBadge } from '@/components/status-badge'
+import { apiFetch } from '@/lib/api'
+import type { components } from '@/lib/api-types'
 import { priorityLabels, statusLabels, type RequestStatus } from '@/lib/labels'
-import { mockRequests } from '@/lib/mock-data'
+
+type ServiceRequestList = components['schemas']['ServiceRequestList']
 
 const statuses = Object.keys(statusLabels) as RequestStatus[]
 
@@ -42,7 +45,9 @@ export default function RequestsPage({ searchParams }: { searchParams: SearchPar
 
 async function RequestList({ searchParams }: { searchParams: SearchParams }) {
   const status = parseStatus((await searchParams).status)
-  const requests = status ? mockRequests.filter((request) => request.status === status) : mockRequests
+  const query = new URLSearchParams({ pageSize: '100' })
+  if (status) query.set('status', status)
+  const { data: requests, meta } = await apiFetch<ServiceRequestList>(`/api/v1/requests?${query}`)
 
   const filters: { label: string; href: string; active: boolean }[] = [
     { label: 'ทั้งหมด', href: '/requests', active: !status },
@@ -72,7 +77,7 @@ async function RequestList({ searchParams }: { searchParams: SearchParams }) {
       </nav>
 
       <p className="mt-6 text-sm text-slate-600" aria-live="polite">
-        พบ {requests.length} รายการ
+        พบ {meta.total} รายการ
       </p>
 
       <div className="mt-3">

@@ -71,18 +71,13 @@ function Field({ name, label, helper, errors, children }: FieldProps) {
 
 export function NewRequestForm() {
   const [state, formAction, pending] = useActionState(createRequest, initialState)
-  const hasErrors = Object.keys(state.errors).length > 0
   const values = state.values ?? {}
 
   return (
     <form action={formAction} noValidate className="space-y-6">
-      {state.message && hasErrors ? (
+      {/* สำเร็จจะ redirect ไปหน้ารายละเอียด จึงมีข้อความเฉพาะกรณีผิดพลาด */}
+      {state.message ? (
         <div role="alert" className="rounded-md border border-red-700 bg-white p-4 text-sm text-red-700">
-          {state.message}
-        </div>
-      ) : null}
-      {state.message && !hasErrors ? (
-        <div role="status" className="rounded-md border border-emerald-700 bg-white p-4 text-sm text-emerald-700">
           {state.message}
         </div>
       ) : null}

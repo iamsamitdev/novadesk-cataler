@@ -1,16 +1,15 @@
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { Suspense } from 'react'
 import { StatusBadge } from '@/components/status-badge'
+import { ApiError, apiFetch } from '@/lib/api'
 import type { components } from '@/lib/api-types'
 import { categoryLabels, priorityLabels } from '@/lib/labels'
-import { mockEvents, mockRequests } from '@/lib/mock-data'
+import { getSession } from '@/lib/session'
+import { AgentActions } from './agent-actions'
 
-type RequestEvent = components['schemas']['RequestEvent']
-
-// Cache Components ต้องมีอย่างน้อยหนึ่ง param ตอน build คำขอที่ไม่อยู่ในรายการจะ render ตอนเรียกและได้ notFound()
-export function generateStaticParams() {
-  return mockRequests.map((request) => ({ id: request.id }))
-}
+type Schemas = components['schemas']
+type RequestEvent = Schemas['RequestEvent']
 
 // แสดงเวลาตามเขตเวลาไทยเสมอ เพื่อให้ server และ client ได้ผลเหมือนกัน
 const dateTimeFormat = new Intl.DateTimeFormat('th-TH', {
@@ -30,21 +29,44 @@ function describeEvent(event: RequestEvent): string {
   }
 }
 
-export default async function RequestDetailPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params
-  const request = mockRequests.find((item) => item.id === id)
-  if (!request) notFound()
+type Params = Promise<{ id: string }>
 
-  const events = mockEvents
-    .filter((event) => event.requestId === request.id)
-    .toSorted((a, b) => a.createdAt.localeCompare(b.createdAt))
-
+// ไม่มี generateStaticParams: id เป็นข้อมูลตอน runtime จึงอ่าน params และเรียก API ภายใน <Suspense> (Cache Components)
+export default function RequestDetailPage({ params }: { params: Params }) {
   return (
     <main className="mx-auto w-full max-w-3xl flex-1 px-4 py-8 sm:px-6 lg:px-8">
       <Link href="/requests" className="text-sm font-medium text-blue-700 hover:text-blue-800">
         ← กลับไปรายการคำขอ
       </Link>
 
+      <Suspense fallback={<p className="mt-6 text-sm text-slate-600">กำลังโหลดคำขอ…</p>}>
+        <RequestDetail params={params} />
+      </Suspense>
+    </main>
+  )
+}
+
+async function loadRequest(id: string) {
+  try {
+    return await Promise.all([
+      apiFetch<Schemas['ServiceRequest']>(`/api/v1/requests/${encodeURIComponent(id)}`),
+      apiFetch<Schemas['RequestEventList']>(`/api/v1/requests/${encodeURIComponent(id)}/events`),
+    ])
+  } catch (error) {
+    // 404 = ไม่มีหรือไม่ใช่คำขอของผู้ใช้นี้, 400 = id ไม่ใช่ uuid
+    if (error instanceof ApiError && (error.status === 404 || error.status === 400)) notFound()
+    throw error
+  }
+}
+
+async function RequestDetail({ params }: { params: Params }) {
+  const { id } = await params
+  const [session, [request, { data: events }]] = await Promise.all([getSession(), loadRequest(id)])
+  const staff =
+    session.role === 'agent' ? (await apiFetch<Schemas['StaffList']>('/api/v1/staff')).data : ([] as Schemas['Staff'][])
+
+  return (
+    <>
       <article className="mt-4 rounded-lg border border-slate-200 bg-white p-6">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <h1 className="text-2xl font-semibold text-slate-900">{request.title}</h1>
@@ -59,6 +81,17 @@ export default async function RequestDetailPage({ params }: { params: Promise<{ 
         <h2 className="mt-6 text-lg font-semibold text-slate-900">รายละเอียด</h2>
         <p className="mt-2 whitespace-pre-line text-base text-slate-900">{request.description}</p>
       </article>
+
+      {session.role === 'agent' ? (
+        // key ทำให้ฟอร์ม reset ค่าเริ่มต้นเมื่อสถานะหรือผู้รับงานเปลี่ยน
+        <AgentActions
+          key={`${request.status}:${request.assignee?.id ?? ''}`}
+          requestId={request.id}
+          status={request.status}
+          assigneeId={request.assignee?.id ?? null}
+          staff={staff}
+        />
+      ) : null}
 
       <section aria-labelledby="timeline-heading" className="mt-6 rounded-lg border border-slate-200 bg-white p-6">
         <h2 id="timeline-heading" className="text-lg font-semibold text-slate-900">
@@ -91,6 +124,6 @@ export default async function RequestDetailPage({ params }: { params: Promise<{ 
           ))}
         </ol>
       </section>
-    </main>
+    </>
   )
 }
